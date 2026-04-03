@@ -18,6 +18,7 @@ namespace System.Net.Sockets.Kcp
         {
             callbackHandle = callback;
             this.rentable = rentable;
+            buffer = CreateBuffer(BufferNeedSize);
         }
 
 

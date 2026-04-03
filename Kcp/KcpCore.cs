@@ -298,8 +298,9 @@ namespace System.Net.Sockets.Kcp
 
         #endregion
 
-        public ISegmentManager<Segment> SegmentManager { get; set; }
-        public KcpCore(uint conv_)
+        public ISegmentManager<TSegment> SegmentManager { get; set; }
+
+        public KcpCore(uint conv_, bool initBuffer = true)
         {
             conv = conv_;
 
@@ -308,7 +309,10 @@ namespace System.Net.Sockets.Kcp
             rmt_wnd = IKCP_WND_RCV;
             mtu = IKCP_MTU_DEF;
             mss = mtu - IKCP_OVERHEAD;
-            buffer = CreateBuffer(BufferNeedSize);
+            if (initBuffer)
+            {
+                buffer = CreateBuffer(BufferNeedSize);
+            }
 
             rx_rto = IKCP_RTO_DEF;
             rx_minrto = IKCP_RTO_MIN;
