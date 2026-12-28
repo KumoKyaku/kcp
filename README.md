@@ -39,6 +39,12 @@ go: xtaci [kcp-go](https://github.com/xtaci/kcp-go)
 ## 测试：
 在UnitTestProject1路径下执行 dotnet test 可进行多框架测试。（需要安装dotnetcoreSDK）
 
+## 基准测试（Benchmark）：
+项目提供基于 BenchmarkDotNet 的基准测试套件（见 [KcpBenchmark/README.md](KcpBenchmark/README.md)）：
+```bash
+dotnet run -c Release --project KcpBenchmark/KcpBenchmark.csproj -- --filter '*KcpRoundTripBenchmarks*' --job short
+```
+
 ## 相对C版的一些变化：
 
 | 差异变化         | C版            | C#版                                                  |
