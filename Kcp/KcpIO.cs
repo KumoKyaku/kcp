@@ -51,16 +51,19 @@ namespace System.Net.Sockets.Kcp
 
         public void Flush()
         {
+            TaskCompletionSource<T> next = null;
+            T res = default(T);
             lock (_innerLock)
             {
-                if (Count > 0)
+                if (Count > 0 && source != null)
                 {
-                    var res = Dequeue();
-                    var next = source;
+                    res = Dequeue();
+                    next = source;
                     source = null;
-                    next?.TrySetResult(res);
                 }
             }
+
+            next?.TrySetResult(res);
         }
 
         public virtual Task<T> ReadAsync()

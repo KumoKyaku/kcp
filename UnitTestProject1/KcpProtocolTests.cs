@@ -616,36 +616,44 @@ namespace System.Net.Sockets.Kcp.Tests
                 io2.NoDelay(1, 10, 2, 1);
                 var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
-                // First round-trip via RecvAsync(IBufferWriter<byte>).
-                // Note: QueuePipe<T>.Flush() currently dequeues and drops items when no consumer is waiting,
-                // so start RecvAsync before calling Input.
+                // 1) Input before RecvAsync (multiple queued packets before any consumer awaits).
                 var payload1 = MakePattern(200, 41);
+                var payload2 = MakePattern(300, 53);
                 Assert.AreEqual(payload1.Length, io1.Send(payload1));
                 io1.Update(now);
-
                 var outWriter1 = new SimpleBufferWriter();
                 await WithTimeout(io1.OutputAsync(outWriter1).AsTask(), "OutputAsync 1");
 
-                var recvWriter = new SimpleBufferWriter();
-                var recvTask1 = io2.RecvAsync(recvWriter).AsTask();
-                Assert.AreEqual(0, io2.Input(outWriter1.ToArray()));
-                await WithTimeout(recvTask1, "RecvAsync(IBufferWriter)");
-                CollectionAssert.AreEqual(payload1, recvWriter.ToArray());
-
-                // Second round-trip via RecvAsync(ArraySegment<byte>).
-                var payload2 = MakePattern(300, 53);
                 Assert.AreEqual(payload2.Length, io1.Send(payload2));
                 io1.Update(now.AddMilliseconds(20));
-
                 var outWriter2 = new SimpleBufferWriter();
                 await WithTimeout(io1.OutputAsync(outWriter2).AsTask(), "OutputAsync 2");
 
-                var recvArray = new byte[payload2.Length];
-                var recvTask2 = io2.RecvAsync(new ArraySegment<byte>(recvArray)).AsTask();
+                Assert.AreEqual(0, io2.Input(outWriter1.ToArray()));
                 Assert.AreEqual(0, io2.Input(outWriter2.ToArray()));
-                int read = await WithTimeout(recvTask2, "RecvAsync(ArraySegment)");
-                Assert.AreEqual(payload2.Length, read);
-                CollectionAssert.AreEqual(payload2, recvArray);
+
+                var recvWriter1 = new SimpleBufferWriter();
+                await WithTimeout(io2.RecvAsync(recvWriter1).AsTask(), "RecvAsync(IBufferWriter) queued");
+                CollectionAssert.AreEqual(payload1, recvWriter1.ToArray());
+
+                var recvArray2 = new byte[payload2.Length];
+                int read2 = await WithTimeout(io2.RecvAsync(new ArraySegment<byte>(recvArray2)).AsTask(), "RecvAsync(ArraySegment) queued");
+                Assert.AreEqual(payload2.Length, read2);
+                CollectionAssert.AreEqual(payload2, recvArray2);
+
+                // 2) RecvAsync before Input (waiting consumer scenario).
+                var payload3 = MakePattern(250, 67);
+                var recvWriter3 = new SimpleBufferWriter();
+                var recvTask3 = io2.RecvAsync(recvWriter3).AsTask();
+
+                Assert.AreEqual(payload3.Length, io1.Send(payload3));
+                io1.Update(now.AddMilliseconds(40));
+                var outWriter3 = new SimpleBufferWriter();
+                await WithTimeout(io1.OutputAsync(outWriter3).AsTask(), "OutputAsync 3");
+
+                Assert.AreEqual(0, io2.Input(outWriter3.ToArray()));
+                await WithTimeout(recvTask3, "RecvAsync(IBufferWriter) waiting");
+                CollectionAssert.AreEqual(payload3, recvWriter3.ToArray());
             }
         }
 
