@@ -1,0 +1,73 @@
+name: Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      filter:
+        description: 'BenchmarkDotNet 过滤条件（例如 * 或 *KcpRoundTripBenchmarks*）'
+        required: false
+        default: '*'
+        type: string
+      job:
+        description: '运行档位（short 较快，default 统计更稳定但耗时更长）'
+        required: false
+        default: 'short'
+        type: choice
+        options:
+          - short
+          - default
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: 运行 BenchmarkDotNet
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      # 通过 env 传递用户输入，避免在 shell 脚本中拼接表达式
+      - name: 执行基准测试
+        shell: bash
+        env:
+          BENCH_FILTER: ${{ inputs.filter || '*' }}
+          BENCH_JOB: ${{ inputs.job || 'short' }}
+        run: |
+          set -euo pipefail
+          dotnet run -c Release --project KcpBenchmark/KcpBenchmark.csproj -- \
+            --filter "$BENCH_FILTER" \
+            --job "$BENCH_JOB" \
+            --exporters github
+
+      - name: 写入报告到 Summary
+        shell: bash
+        if: always()
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          REPORTS=(BenchmarkDotNet.Artifacts/results/*-report-github.md)
+          if [ ${#REPORTS[@]} -eq 0 ]; then
+            echo "未生成 GitHub Markdown 报告。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for report in "${REPORTS[@]}"; do
+            echo "### $(basename "$report")" >> "$GITHUB_STEP_SUMMARY"
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: 上传基准测试结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: BenchmarkDotNet.Artifacts/results/
+          retention-days: 14

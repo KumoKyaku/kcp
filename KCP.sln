@@ -13,6 +13,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TestServer", "TestServer\Te
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TestClient", "TestClient\TestClient.csproj", "{33EDDE6D-CF5A-45A0-AF4C-E5D084DDE7E2}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "KcpBenchmark", "KcpBenchmark\KcpBenchmark.csproj", "{9F6B4E2D-3A1C-4D8E-B725-6C1E9A0F84D2}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -39,6 +41,10 @@ Global
 		{33EDDE6D-CF5A-45A0-AF4C-E5D084DDE7E2}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{33EDDE6D-CF5A-45A0-AF4C-E5D084DDE7E2}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{33EDDE6D-CF5A-45A0-AF4C-E5D084DDE7E2}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9F6B4E2D-3A1C-4D8E-B725-6C1E9A0F84D2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9F6B4E2D-3A1C-4D8E-B725-6C1E9A0F84D2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9F6B4E2D-3A1C-4D8E-B725-6C1E9A0F84D2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9F6B4E2D-3A1C-4D8E-B725-6C1E9A0F84D2}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
