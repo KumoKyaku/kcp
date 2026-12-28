@@ -6,7 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\KCP\Kcp.csproj" />
+    <ProjectReference Include="..\Kcp\Kcp.csproj" />
     <ProjectReference Include="..\UnitTestProject1\UnitTestProject1.csproj" />
   </ItemGroup>
 

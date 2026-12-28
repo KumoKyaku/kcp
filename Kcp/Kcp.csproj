@@ -5,9 +5,9 @@
     <Authors>云却</Authors>
 
     <!--版本配置-->
-    <AssemblyVersion>2.7.0.0</AssemblyVersion>
-    <FileVersion>2.7.0.0</FileVersion>
-    <Version>2.7.0.0</Version>
+    <AssemblyVersion>2.7.1.0</AssemblyVersion>
+    <FileVersion>2.7.1.0</FileVersion>
+    <Version>2.7.1.0</Version>
 
     <!--包配置-->
     <Product>Kcp</Product>
@@ -19,8 +19,8 @@
     <Description>KCP C#版。线程安全，运行时无alloc，对gc无压力。</Description>
 
     <!--仓库配置-->
-    <PackageProjectUrl>https://github.com/KumoKyaku/KCP</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/KumoKyaku/KCP</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/KumoKyaku/kcp</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/KumoKyaku/kcp</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
 

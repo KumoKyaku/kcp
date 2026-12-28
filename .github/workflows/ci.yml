@@ -36,13 +36,16 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      # 直接构建 Kcp.csproj 以绕开 KCP.sln 中 KCP\ 大小写路径在 Linux 下的兼容问题，
-      # 同时覆盖全部 6 个目标框架（netstandard1.1 ~ net8.0）。
-      - name: 构建核心库（全部目标框架）
-        run: dotnet build Kcp/Kcp.csproj -c Release -p:GeneratePackageOnBuild=false
+      # 构建整个解决方案，同时验证 Kcp 全 6 个目标框架及示例/测试项目
+      - name: 构建解决方案（全部目标框架）
+        run: dotnet build KCP.sln -c Release -p:GeneratePackageOnBuild=false
 
       - name: 运行单元测试 (net8.0)
         run: dotnet test UnitTestProject1/UnitTestProject1.csproj -c Release -f net8.0 --verbosity normal -p:GeneratePackageOnBuild=false
+
+      - name: 运行单元测试 (net47)
+        if: matrix.os == 'windows-latest'
+        run: dotnet test UnitTestProject1/UnitTestProject1.csproj -c Release -f net47 --verbosity normal -p:GeneratePackageOnBuild=false
 
       # 仅在 Linux 上演练打包，提前发现 NuGet 打包回归问题
       - name: 验证 NuGet 打包

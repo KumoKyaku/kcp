@@ -165,6 +165,9 @@ jobs:
       - name: 运行单元测试 (net8.0)
         run: dotnet test UnitTestProject1/UnitTestProject1.csproj -c Release -f net8.0 --verbosity normal -p:GeneratePackageOnBuild=false
 
+      - name: 运行单元测试 (net47)
+        run: dotnet test UnitTestProject1/UnitTestProject1.csproj -c Release -f net47 --verbosity normal -p:GeneratePackageOnBuild=false
+
   publish:
     name: 发布到 NuGet.org 与 GitHub Releases
     needs: [build-and-pack, test-windows]
@@ -209,10 +212,10 @@ jobs:
           IS_PRERELEASE: ${{ needs.build-and-pack.outputs.is_prerelease }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" ./artifacts/* --clobber
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" ./artifacts/* --repo "$GH_REPO" --clobber
           else
-            ARGS=(release create "$TAG" ./artifacts/* --title "Kcp $TAG" --generate-notes)
+            ARGS=(release create "$TAG" ./artifacts/* --repo "$GH_REPO" --title "Kcp $TAG" --generate-notes)
             if [ "$IS_PRERELEASE" = "true" ]; then
               ARGS+=(--prerelease)
             fi

@@ -18,6 +18,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased] - YYYY-MM-NN
 
 
+## [2.7.1] - 2026-12-28
+### Added
+- `KcpCore<Segment>` 新增接收 `IRentable` 的构造重载，同时保留原构造函数确保二进制兼容。
+- 补充 40 项单元测试，覆盖 `IRentable` 初始化、C 版协议对照及并发/边界场景。
+- 新增 GitHub Actions 跨平台自动测试与 NuGet Trusted Publishing / GitHub Releases 自动发布工作流。
+
+### Fixed
+- 修复外部 `IRentable` 在初始化缓冲区时未立即生效的问题（#39），并统一 MTU 缓冲区计算与释放逻辑。
+- 修复 `NoDelay`、`WndSize`、`Send` 分片上限及 `Parse_data` 异常分片释放与 C 版 KCP 的行为偏差。
+- 修复 `PoolSegManager` 未遵循大小端设置及 `Free`/`Dispose` 边界防护问题。
+- 修复 `QueuePipe.Flush` 与 `KcpIO` 的零字节消息、接收窗口推进及切片越界问题。
+- 修复 `Flush` 并发探针标志丢失及超时拥塞阈值计算偏差。
+- 修复 `SimpleKcpClient` 缓冲泄漏并支持 `KcpOutputWriter` 动态扩容。
+- 修复 `KCP.sln` 与示例项目在 Linux 下的项目引用路径大小写问题。
+
+
 ## [2.6.3] - 2023-07-12
 ### Added  
 - UnsafeSegManager在free上加锁，修复可能的分配内存错误
