@@ -19,7 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\KCP\Kcp.csproj" />
+    <ProjectReference Include="..\Kcp\Kcp.csproj" />
   </ItemGroup>
 
 </Project>

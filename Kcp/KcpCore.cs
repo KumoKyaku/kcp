@@ -131,6 +131,15 @@ namespace System.Net.Sockets.Kcp
         protected uint mtu;
 
         /// <summary>
+        /// 计算缓冲区最小大小
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        protected static int CalcBufferNeedSize(uint mtu)
+        {
+            return (int)((mtu/* + IKCP_OVERHEAD*/) /** 3*/);
+        }
+
+        /// <summary>
         /// 缓冲区最小大小
         /// </summary>
         protected int BufferNeedSize
@@ -138,7 +147,7 @@ namespace System.Net.Sockets.Kcp
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                return (int)((mtu/* + IKCP_OVERHEAD*/) /** 3*/);
+                return CalcBufferNeedSize(mtu);
             }
         }
 
@@ -300,8 +309,14 @@ namespace System.Net.Sockets.Kcp
 
         public ISegmentManager<Segment> SegmentManager { get; set; }
         public KcpCore(uint conv_)
+            : this(conv_, null)
+        {
+        }
+
+        public KcpCore(uint conv_, IRentable rentable)
         {
             conv = conv_;
+            this.rentable = rentable;
 
             snd_wnd = IKCP_WND_SND;
             rcv_wnd = IKCP_WND_RCV;
@@ -355,6 +370,7 @@ namespace System.Net.Sockets.Kcp
                         // 释放托管状态(托管对象)。
                         callbackHandle = null;
                         acklist = null;
+                        buffer?.Dispose();
                         buffer = null;
                     }
 
@@ -455,6 +471,7 @@ namespace System.Net.Sockets.Kcp
 
         internal protected IKcpCallback callbackHandle;
         internal protected IKcpOutputWriter OutputWriter;
+        protected IRentable rentable;
 
         protected static uint Ibound(uint lower, uint middle, uint upper)
         {
@@ -466,9 +483,28 @@ namespace System.Net.Sockets.Kcp
             return ((int)(later - earlier));
         }
 
+        /// <summary>
+        /// 如果外部能够提供缓冲区则使用外部缓冲区，否则new byte[]
+        /// </summary>
+        /// <param name="needSize"></param>
+        /// <returns></returns>
         internal protected virtual BufferOwner CreateBuffer(int needSize)
         {
-            return new KcpInnerBuffer(needSize);
+            var res = rentable?.RentBuffer(needSize);
+            if (res == null)
+            {
+                return new KcpInnerBuffer(needSize);
+            }
+            else
+            {
+                if (res.Memory.Length < needSize)
+                {
+                    throw new ArgumentException($"{nameof(rentable.RentBuffer)} 指定的委托不符合标准，返回的" +
+                        $"BufferOwner.Memory.Length 小于 {nameof(needSize)}");
+                }
+            }
+
+            return res;
         }
 
         internal protected class KcpInnerBuffer : BufferOwner
@@ -1469,7 +1505,7 @@ namespace System.Net.Sockets.Kcp
                 return -1;
             }
 
-            var buffer_ = CreateBuffer(BufferNeedSize);
+            var buffer_ = CreateBuffer(CalcBufferNeedSize((uint)mtu));
             if (null == buffer_)
             {
                 return -2;
@@ -1477,7 +1513,7 @@ namespace System.Net.Sockets.Kcp
 
             this.mtu = (uint)mtu;
             mss = this.mtu - IKCP_OVERHEAD;
-            buffer.Dispose();
+            buffer?.Dispose();
             buffer = buffer_;
             return 0;
         }

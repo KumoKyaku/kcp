@@ -14,39 +14,13 @@ namespace System.Net.Sockets.Kcp
         /// <param name="callback"></param>
         /// <param name="rentable">可租用内存的回调</param>
         public Kcp(uint conv_, IKcpCallback callback, IRentable rentable = null)
-            : base(conv_)
+            : base(conv_, rentable)
         {
             callbackHandle = callback;
-            this.rentable = rentable;
         }
 
 
         //extension 重构和新增加的部分============================================
-
-        IRentable rentable;
-        /// <summary>
-        /// 如果外部能够提供缓冲区则使用外部缓冲区，否则new byte[]
-        /// </summary>
-        /// <param name="needSize"></param>
-        /// <returns></returns>
-        internal protected override BufferOwner CreateBuffer(int needSize)
-        {
-            var res = rentable?.RentBuffer(needSize);
-            if (res == null)
-            {
-                return base.CreateBuffer(needSize);
-            }
-            else
-            {
-                if (res.Memory.Length < needSize)
-                {
-                    throw new ArgumentException($"{nameof(rentable.RentBuffer)} 指定的委托不符合标准，返回的" +
-                        $"BufferOwner.Memory.Length 小于 {nameof(needSize)}");
-                }
-            }
-
-            return res;
-        }
 
         /// <summary>
         /// TryRecv Recv设计上同一时刻只允许一个线程调用。
