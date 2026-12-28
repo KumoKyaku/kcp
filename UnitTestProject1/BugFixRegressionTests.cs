@@ -827,5 +827,61 @@ namespace System.Net.Sockets.Kcp.Tests
                 Assert.IsTrue(winsCount > 0);
             }
         }
+
+        private sealed class CapturingOutputWriter : KcpOutputWriter
+        {
+            public System.Collections.Generic.List<(byte[] data, int len)> Outputs { get; }
+                = new System.Collections.Generic.List<(byte[] data, int len)>();
+
+            public override void Output(IMemoryOwner<byte> buffer, int avalidLength)
+            {
+                using (buffer)
+                {
+                    Outputs.Add((buffer.Memory.Span.Slice(0, avalidLength).ToArray(), avalidLength));
+                }
+            }
+        }
+
+        [TestMethod]
+        public void TestKcpOutputWriterDynamicGrowthAndFlush()
+        {
+            var writer = new CapturingOutputWriter();
+
+            // 单次请求超过 2048 字节时应直接分配足够容量并完整输出。
+            var single = MakePattern(5000, 17);
+            var span1 = writer.GetSpan(single.Length);
+            Assert.IsTrue(span1.Length >= single.Length);
+            single.AsSpan().CopyTo(span1);
+            writer.Advance(single.Length);
+            writer.Flush();
+
+            Assert.AreEqual(1, writer.Outputs.Count);
+            Assert.AreEqual(5000, writer.Outputs[0].len);
+            CollectionAssert.AreEqual(single, writer.Outputs[0].data);
+            Assert.AreEqual(0, writer.UnflushedBytes);
+            Assert.IsNull(writer.MemoryOwner);
+
+            // 分两次写入跨过 2048 字节边界时，扩容必须保留前一段已写数据。
+            var part1 = MakePattern(1500, 3);
+            var part2 = MakePattern(1500, 9);
+            var mem1 = writer.GetMemory(part1.Length);
+            part1.AsSpan().CopyTo(mem1.Span);
+            writer.Advance(part1.Length);
+
+            var span2 = writer.GetSpan(part2.Length);
+            Assert.IsTrue(span2.Length >= part2.Length);
+            part2.AsSpan().CopyTo(span2);
+            writer.Advance(part2.Length);
+            writer.Flush();
+
+            Assert.AreEqual(2, writer.Outputs.Count);
+            Assert.AreEqual(3000, writer.Outputs[1].len);
+            var expectedCombined = new byte[3000];
+            Array.Copy(part1, 0, expectedCombined, 0, 1500);
+            Array.Copy(part2, 0, expectedCombined, 1500, 1500);
+            CollectionAssert.AreEqual(expectedCombined, writer.Outputs[1].data);
+            Assert.AreEqual(0, writer.UnflushedBytes);
+            Assert.IsNull(writer.MemoryOwner);
+        }
     }
 }
