@@ -796,6 +796,15 @@ namespace System.Net.Sockets.Kcp
 
                 if (!repeat)
                 {
+                    if (newseg.frg + 1 > rcv_wnd)
+                    {
+                        //分片数大于接收窗口，造成kcp阻塞冻结。
+                        //Console.WriteLine($"分片数大于接收窗口，造成kcp阻塞冻结。frgCount:{newseg.frg + 1}  rcv_wnd:{rcv_wnd}");
+                        //百分之百阻塞冻结，打印日志没有必要。直接抛出异常。
+                        SegmentManager.Free(newseg);
+                        throw new NotSupportedException($"分片数大于接收窗口，造成kcp阻塞冻结。frgCount:{newseg.frg + 1}  rcv_wnd:{rcv_wnd}");
+                    }
+
                     if (CanLog(KcpLogMask.IKCP_LOG_PARSE_DATA))
                     {
                         LogWriteLine($"{newseg.ToLogString()}", KcpLogMask.IKCP_LOG_PARSE_DATA.ToString());
@@ -804,13 +813,6 @@ namespace System.Net.Sockets.Kcp
                     if (p == null)
                     {
                         rcv_buf.AddFirst(newseg);
-                        if (newseg.frg + 1 > rcv_wnd)
-                        {
-                            //分片数大于接收窗口，造成kcp阻塞冻结。
-                            //Console.WriteLine($"分片数大于接收窗口，造成kcp阻塞冻结。frgCount:{newseg.frg + 1}  rcv_wnd:{rcv_wnd}");
-                            //百分之百阻塞冻结，打印日志没有必要。直接抛出异常。
-                            throw new NotSupportedException($"分片数大于接收窗口，造成kcp阻塞冻结。frgCount:{newseg.frg + 1}  rcv_wnd:{rcv_wnd}");
-                        }
                     }
                     else
                     {
@@ -1541,8 +1543,7 @@ namespace System.Net.Sockets.Kcp
 
         public int NoDelay(int nodelay_, int interval_, int resend_, int nc_)
         {
-
-            if (nodelay_ > 0)
+            if (nodelay_ >= 0)
             {
                 nodelay = (uint)nodelay_;
                 if (nodelay_ != 0)
@@ -1555,6 +1556,11 @@ namespace System.Net.Sockets.Kcp
                 }
             }
 
+            if (interval_ >= 0)
+            {
+                Interval(interval_);
+            }
+
             if (resend_ >= 0)
             {
                 fastresend = resend_;
@@ -1565,7 +1571,7 @@ namespace System.Net.Sockets.Kcp
                 nocwnd = nc_;
             }
 
-            return Interval(interval_);
+            return 0;
         }
 
         public int WndSize(int sndwnd = IKCP_WND_SND, int rcvwnd = IKCP_WND_RCV)
@@ -1577,7 +1583,7 @@ namespace System.Net.Sockets.Kcp
 
             if (rcvwnd > 0)
             {
-                rcv_wnd = (uint)rcvwnd;
+                rcv_wnd = (uint)Max(rcvwnd, IKCP_WND_RCV);
             }
 
             return 0;
@@ -1615,7 +1621,7 @@ namespace System.Net.Sockets.Kcp
             }
 
             var offset = 0;
-            int count;
+            long count;
 
             #region append to previous segment in streaming mode (if possible)
             /// 基于线程安全和数据结构的等原因,移除了追加数据到最后一个包行为。
@@ -1632,10 +1638,10 @@ namespace System.Net.Sockets.Kcp
             }
             else
             {
-                count = (int)(span.Length + mss - 1) / (int)mss;
+                count = span.Length / mss + (span.Length % mss != 0 ? 1 : 0);
             }
 
-            if (count > IKCP_WND_RCV)
+            if (count >= IKCP_WND_RCV)
             {
                 return -2;
             }
@@ -1692,7 +1698,7 @@ namespace System.Net.Sockets.Kcp
             }
 
             var offset = 0;
-            int count;
+            long count;
 
             #region append to previous segment in streaming mode (if possible)
             /// 基于线程安全和数据结构的等原因,移除了追加数据到最后一个包行为。
@@ -1709,10 +1715,10 @@ namespace System.Net.Sockets.Kcp
             }
             else
             {
-                count = (int)(span.Length + mss - 1) / (int)mss;
+                count = span.Length / mss + (span.Length % mss != 0 ? 1 : 0);
             }
 
-            if (count > IKCP_WND_RCV)
+            if (count >= IKCP_WND_RCV)
             {
                 return -2;
             }
