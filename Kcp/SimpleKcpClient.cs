@@ -53,16 +53,34 @@ namespace System.Net.Sockets.Kcp.Simple
                 (buffer, avalidLength) = kcp.TryRecv();
             }
 
-            var s = buffer.Memory.Span.Slice(0, avalidLength).ToArray();
-            return s;
+            // 拷贝完成后立即释放从内存池租用的缓冲区，避免池对象泄漏。
+            using (buffer)
+            {
+                var s = buffer.Memory.Span.Slice(0, avalidLength).ToArray();
+                return s;
+            }
         }
 
         private async void BeginRecv()
         {
-            var res = await client.ReceiveAsync();
-            EndPoint = res.RemoteEndPoint;
-            kcp.Input(res.Buffer);
-            BeginRecv();
+            // 使用循环替代无限递归，并在套接字关闭或异常时安全退出。
+            while (true)
+            {
+                try
+                {
+                    var res = await client.ReceiveAsync();
+                    EndPoint = res.RemoteEndPoint;
+                    kcp.Input(res.Buffer);
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+                catch (SocketException)
+                {
+                    break;
+                }
+            }
         }
     }
 }

@@ -131,6 +131,15 @@ namespace System.Net.Sockets.Kcp
         protected uint mtu;
 
         /// <summary>
+        /// 计算缓冲区最小大小
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        protected static int CalcBufferNeedSize(uint mtu)
+        {
+            return (int)((mtu/* + IKCP_OVERHEAD*/) /** 3*/);
+        }
+
+        /// <summary>
         /// 缓冲区最小大小
         /// </summary>
         protected int BufferNeedSize
@@ -138,7 +147,7 @@ namespace System.Net.Sockets.Kcp
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
-                return (int)((mtu/* + IKCP_OVERHEAD*/) /** 3*/);
+                return CalcBufferNeedSize(mtu);
             }
         }
 
@@ -266,6 +275,25 @@ namespace System.Net.Sockets.Kcp
         protected readonly object snd_bufLock = new object();
         protected readonly object rcv_bufLock = new object();
         protected readonly object rcv_queueLock = new object();
+        private readonly object probeLock = new object();
+
+        protected void SetProbeFlag(uint flag)
+        {
+            lock (probeLock)
+            {
+                probe |= flag;
+            }
+        }
+
+        protected uint TakeProbeFlags()
+        {
+            lock (probeLock)
+            {
+                var currentProbe = probe;
+                probe = 0;
+                return currentProbe;
+            }
+        }
 
         /// <summary>
         /// 发送 ack 队列 
@@ -300,8 +328,14 @@ namespace System.Net.Sockets.Kcp
 
         public ISegmentManager<Segment> SegmentManager { get; set; }
         public KcpCore(uint conv_)
+            : this(conv_, null)
+        {
+        }
+
+        public KcpCore(uint conv_, IRentable rentable)
         {
             conv = conv_;
+            this.rentable = rentable;
 
             snd_wnd = IKCP_WND_SND;
             rcv_wnd = IKCP_WND_RCV;
@@ -355,6 +389,7 @@ namespace System.Net.Sockets.Kcp
                         // 释放托管状态(托管对象)。
                         callbackHandle = null;
                         acklist = null;
+                        buffer?.Dispose();
                         buffer = null;
                     }
 
@@ -382,18 +417,21 @@ namespace System.Net.Sockets.Kcp
 
                     lock (snd_queueLock)
                     {
-                        while (snd_queue != null &&
-                        (snd_queue.TryDequeue(out var segment)
-                        || !snd_queue.IsEmpty)
-                        )
+                        if (snd_queue != null)
                         {
-                            try
+                            while (!snd_queue.IsEmpty)
                             {
-                                SegmentManager.Free(segment);
-                            }
-                            catch (Exception)
-                            {
-                                //理论上这里没有任何异常；
+                                if (snd_queue.TryDequeue(out var segment))
+                                {
+                                    try
+                                    {
+                                        SegmentManager.Free(segment);
+                                    }
+                                    catch (Exception)
+                                    {
+                                        //理论上这里没有任何异常；
+                                    }
+                                }
                             }
                         }
                         snd_queue = null;
@@ -455,6 +493,7 @@ namespace System.Net.Sockets.Kcp
 
         internal protected IKcpCallback callbackHandle;
         internal protected IKcpOutputWriter OutputWriter;
+        protected IRentable rentable;
 
         protected static uint Ibound(uint lower, uint middle, uint upper)
         {
@@ -466,9 +505,28 @@ namespace System.Net.Sockets.Kcp
             return ((int)(later - earlier));
         }
 
+        /// <summary>
+        /// 如果外部能够提供缓冲区则使用外部缓冲区，否则new byte[]
+        /// </summary>
+        /// <param name="needSize"></param>
+        /// <returns></returns>
         internal protected virtual BufferOwner CreateBuffer(int needSize)
         {
-            return new KcpInnerBuffer(needSize);
+            var res = rentable?.RentBuffer(needSize);
+            if (res == null)
+            {
+                return new KcpInnerBuffer(needSize);
+            }
+            else
+            {
+                if (res.Memory.Length < needSize)
+                {
+                    throw new ArgumentException($"{nameof(rentable.RentBuffer)} 指定的委托不符合标准，返回的" +
+                        $"BufferOwner.Memory.Length 小于 {nameof(needSize)}");
+                }
+            }
+
+            return res;
         }
 
         internal protected class KcpInnerBuffer : BufferOwner
@@ -760,6 +818,15 @@ namespace System.Net.Sockets.Kcp
 
                 if (!repeat)
                 {
+                    if (newseg.frg + 1 > rcv_wnd)
+                    {
+                        //分片数大于接收窗口，造成kcp阻塞冻结。
+                        //Console.WriteLine($"分片数大于接收窗口，造成kcp阻塞冻结。frgCount:{newseg.frg + 1}  rcv_wnd:{rcv_wnd}");
+                        //百分之百阻塞冻结，打印日志没有必要。直接抛出异常。
+                        SegmentManager.Free(newseg);
+                        throw new NotSupportedException($"分片数大于接收窗口，造成kcp阻塞冻结。frgCount:{newseg.frg + 1}  rcv_wnd:{rcv_wnd}");
+                    }
+
                     if (CanLog(KcpLogMask.IKCP_LOG_PARSE_DATA))
                     {
                         LogWriteLine($"{newseg.ToLogString()}", KcpLogMask.IKCP_LOG_PARSE_DATA.ToString());
@@ -768,13 +835,6 @@ namespace System.Net.Sockets.Kcp
                     if (p == null)
                     {
                         rcv_buf.AddFirst(newseg);
-                        if (newseg.frg + 1 > rcv_wnd)
-                        {
-                            //分片数大于接收窗口，造成kcp阻塞冻结。
-                            //Console.WriteLine($"分片数大于接收窗口，造成kcp阻塞冻结。frgCount:{newseg.frg + 1}  rcv_wnd:{rcv_wnd}");
-                            //百分之百阻塞冻结，打印日志没有必要。直接抛出异常。
-                            throw new NotSupportedException($"分片数大于接收窗口，造成kcp阻塞冻结。frgCount:{newseg.frg + 1}  rcv_wnd:{rcv_wnd}");
-                        }
                     }
                     else
                     {
@@ -829,6 +889,7 @@ namespace System.Net.Sockets.Kcp
                 return;
             }
 
+            var prior_cwnd = cwnd;
             ushort wnd_ = Wnd_unused();
 
             unsafe
@@ -904,7 +965,7 @@ namespace System.Net.Sockets.Kcp
                             }
 
                             ts_probe = current + probe_wait;
-                            probe |= IKCP_ASK_SEND;
+                            SetProbeFlag(IKCP_ASK_SEND);
                         }
                     }
                 }
@@ -917,7 +978,8 @@ namespace System.Net.Sockets.Kcp
 
                 #region flush window probing commands
                 // flush window probing commands
-                if ((probe & IKCP_ASK_SEND) != 0)
+                var probe_ = TakeProbeFlags();
+                if ((probe_ & IKCP_ASK_SEND) != 0)
                 {
                     seg.cmd = IKCP_CMD_WASK;
                     if (offset + IKCP_OVERHEAD > (int)mtu)
@@ -929,7 +991,7 @@ namespace System.Net.Sockets.Kcp
                     offset += seg.Encode(buffer.Memory.Span.Slice(offset));
                 }
 
-                if ((probe & IKCP_ASK_TELL) != 0)
+                if ((probe_ & IKCP_ASK_TELL) != 0)
                 {
                     seg.cmd = IKCP_CMD_WINS;
                     if (offset + IKCP_OVERHEAD > (int)mtu)
@@ -940,8 +1002,6 @@ namespace System.Net.Sockets.Kcp
                     }
                     offset += seg.Encode(buffer.Memory.Span.Slice(offset));
                 }
-
-                probe = 0;
                 #endregion
             }
 
@@ -1098,7 +1158,7 @@ namespace System.Net.Sockets.Kcp
 
             if (lost != 0)
             {
-                ssthresh = cwnd / 2;
+                ssthresh = prior_cwnd / 2;
                 if (ssthresh < IKCP_THRESH_MIN)
                 {
                     ssthresh = IKCP_THRESH_MIN;
@@ -1140,6 +1200,7 @@ namespace System.Net.Sockets.Kcp
                 return;
             }
 
+            var prior_cwnd = cwnd;
             ushort wnd_ = Wnd_unused();
 
             unsafe
@@ -1207,7 +1268,7 @@ namespace System.Net.Sockets.Kcp
                             }
 
                             ts_probe = current + probe_wait;
-                            probe |= IKCP_ASK_SEND;
+                            SetProbeFlag(IKCP_ASK_SEND);
                         }
                     }
                 }
@@ -1220,7 +1281,8 @@ namespace System.Net.Sockets.Kcp
 
                 #region flush window probing commands
                 // flush window probing commands
-                if ((probe & IKCP_ASK_SEND) != 0)
+                var probe_ = TakeProbeFlags();
+                if ((probe_ & IKCP_ASK_SEND) != 0)
                 {
                     seg.cmd = IKCP_CMD_WASK;
                     if (OutputWriter.UnflushedBytes + IKCP_OVERHEAD > (int)mtu)
@@ -1230,7 +1292,7 @@ namespace System.Net.Sockets.Kcp
                     seg.Encode(OutputWriter);
                 }
 
-                if ((probe & IKCP_ASK_TELL) != 0)
+                if ((probe_ & IKCP_ASK_TELL) != 0)
                 {
                     seg.cmd = IKCP_CMD_WINS;
                     if (OutputWriter.UnflushedBytes + IKCP_OVERHEAD > (int)mtu)
@@ -1239,8 +1301,6 @@ namespace System.Net.Sockets.Kcp
                     }
                     seg.Encode(OutputWriter);
                 }
-
-                probe = 0;
                 #endregion
             }
 
@@ -1394,7 +1454,7 @@ namespace System.Net.Sockets.Kcp
 
             if (lost != 0)
             {
-                ssthresh = cwnd / 2;
+                ssthresh = prior_cwnd / 2;
                 if (ssthresh < IKCP_THRESH_MIN)
                 {
                     ssthresh = IKCP_THRESH_MIN;
@@ -1469,7 +1529,7 @@ namespace System.Net.Sockets.Kcp
                 return -1;
             }
 
-            var buffer_ = CreateBuffer(BufferNeedSize);
+            var buffer_ = CreateBuffer(CalcBufferNeedSize((uint)mtu));
             if (null == buffer_)
             {
                 return -2;
@@ -1477,7 +1537,7 @@ namespace System.Net.Sockets.Kcp
 
             this.mtu = (uint)mtu;
             mss = this.mtu - IKCP_OVERHEAD;
-            buffer.Dispose();
+            buffer?.Dispose();
             buffer = buffer_;
             return 0;
         }
@@ -1505,8 +1565,7 @@ namespace System.Net.Sockets.Kcp
 
         public int NoDelay(int nodelay_, int interval_, int resend_, int nc_)
         {
-
-            if (nodelay_ > 0)
+            if (nodelay_ >= 0)
             {
                 nodelay = (uint)nodelay_;
                 if (nodelay_ != 0)
@@ -1519,6 +1578,11 @@ namespace System.Net.Sockets.Kcp
                 }
             }
 
+            if (interval_ >= 0)
+            {
+                Interval(interval_);
+            }
+
             if (resend_ >= 0)
             {
                 fastresend = resend_;
@@ -1529,7 +1593,7 @@ namespace System.Net.Sockets.Kcp
                 nocwnd = nc_;
             }
 
-            return Interval(interval_);
+            return 0;
         }
 
         public int WndSize(int sndwnd = IKCP_WND_SND, int rcvwnd = IKCP_WND_RCV)
@@ -1541,7 +1605,7 @@ namespace System.Net.Sockets.Kcp
 
             if (rcvwnd > 0)
             {
-                rcv_wnd = (uint)rcvwnd;
+                rcv_wnd = (uint)Max(rcvwnd, IKCP_WND_RCV);
             }
 
             return 0;
@@ -1579,7 +1643,7 @@ namespace System.Net.Sockets.Kcp
             }
 
             var offset = 0;
-            int count;
+            long count;
 
             #region append to previous segment in streaming mode (if possible)
             /// 基于线程安全和数据结构的等原因,移除了追加数据到最后一个包行为。
@@ -1596,10 +1660,10 @@ namespace System.Net.Sockets.Kcp
             }
             else
             {
-                count = (int)(span.Length + mss - 1) / (int)mss;
+                count = span.Length / mss + (span.Length % mss != 0 ? 1 : 0);
             }
 
-            if (count > IKCP_WND_RCV)
+            if (count >= IKCP_WND_RCV)
             {
                 return -2;
             }
@@ -1656,7 +1720,7 @@ namespace System.Net.Sockets.Kcp
             }
 
             var offset = 0;
-            int count;
+            long count;
 
             #region append to previous segment in streaming mode (if possible)
             /// 基于线程安全和数据结构的等原因,移除了追加数据到最后一个包行为。
@@ -1673,10 +1737,10 @@ namespace System.Net.Sockets.Kcp
             }
             else
             {
-                count = (int)(span.Length + mss - 1) / (int)mss;
+                count = span.Length / mss + (span.Length % mss != 0 ? 1 : 0);
             }
 
-            if (count > IKCP_WND_RCV)
+            if (count >= IKCP_WND_RCV)
             {
                 return -2;
             }
@@ -1868,7 +1932,7 @@ namespace System.Net.Sockets.Kcp
                 {
                     // ready to send back IKCP_CMD_WINS in Ikcp_flush
                     // tell remote my window size
-                    probe |= IKCP_ASK_TELL;
+                    SetProbeFlag(IKCP_ASK_TELL);
 
                     if (CanLog(KcpLogMask.IKCP_LOG_IN_PROBE))
                     {
@@ -2085,7 +2149,7 @@ namespace System.Net.Sockets.Kcp
                 {
                     // ready to send back IKCP_CMD_WINS in Ikcp_flush
                     // tell remote my window size
-                    probe |= IKCP_ASK_TELL;
+                    SetProbeFlag(IKCP_ASK_TELL);
 
                     if (CanLog(KcpLogMask.IKCP_LOG_IN_PROBE))
                     {

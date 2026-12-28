@@ -3,7 +3,7 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 16
 VisualStudioVersion = 16.0.30717.126
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Kcp", "KCP\Kcp.csproj", "{31DC268D-D2E0-4293-86A9-248B18D25C0A}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Kcp", "Kcp\Kcp.csproj", "{31DC268D-D2E0-4293-86A9-248B18D25C0A}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "UnitTestProject1", "UnitTestProject1\UnitTestProject1.csproj", "{84949D82-108D-4BC1-8C7F-77CE4458F6F4}"
 EndProject

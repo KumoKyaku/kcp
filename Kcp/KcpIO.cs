@@ -51,16 +51,19 @@ namespace System.Net.Sockets.Kcp
 
         public void Flush()
         {
+            TaskCompletionSource<T> next = null;
+            T res = default(T);
             lock (_innerLock)
             {
-                if (Count > 0)
+                if (Count > 0 && source != null)
                 {
-                    var res = Dequeue();
-                    var next = source;
+                    res = Dequeue();
+                    next = source;
                     source = null;
-                    next?.TrySetResult(res);
                 }
             }
+
+            next?.TrySetResult(res);
         }
 
         public virtual Task<T> ReadAsync()
@@ -100,31 +103,48 @@ namespace System.Net.Sockets.Kcp
         {
             base.Parse_data(newseg);
 
-            lock (rcv_queueLock)
+            var recover = false;
+            var drainedAny = false;
+            while (true)
             {
-                var recover = false;
-                if (rcv_queue.Count >= rcv_wnd)
+                var extractedInPass = false;
+                lock (rcv_queueLock)
                 {
-                    recover = true;
+                    if (rcv_queue.Count >= rcv_wnd)
+                    {
+                        recover = true;
+                    }
+
+                    while (TryRecv(out var arraySegment) >= 0)
+                    {
+                        recvSignal.Enqueue(arraySegment);
+                        extractedInPass = true;
+                        drainedAny = true;
+                    }
                 }
 
-                while (TryRecv(out var arraySegment) > 0)
+                if (!extractedInPass)
                 {
-                    recvSignal.Enqueue(arraySegment);
+                    break;
                 }
 
-                recvSignal.Flush();
-
-                #region fast recover
-                /// fast recover
-                if (rcv_queue.Count < rcv_wnd && recover)
-                {
-                    // ready to send back IKCP_CMD_WINS in ikcp_flush
-                    // tell remote my window size
-                    probe |= IKCP_ASK_TELL;
-                }
-                #endregion
+                Move_Rcv_buf_2_Rcv_queue();
             }
+
+            if (drainedAny)
+            {
+                recvSignal.Flush();
+            }
+
+            #region fast recover
+            /// fast recover
+            if (recover && rcv_queue.Count < rcv_wnd)
+            {
+                // ready to send back IKCP_CMD_WINS in ikcp_flush
+                // tell remote my window size
+                SetProbeFlag(IKCP_ASK_TELL);
+            }
+            #endregion
         }
 
         QueuePipe<ArraySegment<Segment>> recvSignal = new QueuePipe<ArraySegment<Segment>>();
@@ -191,11 +211,23 @@ namespace System.Net.Sockets.Kcp
         public async ValueTask RecvAsync(IBufferWriter<byte> writer, object options = null)
         {
             var arraySegment = await recvSignal.ReadAsync().ConfigureAwait(false);
-            for (int i = arraySegment.Offset; i < arraySegment.Count; i++)
+            int segEnd = arraySegment.Offset + arraySegment.Count;
+            int i = arraySegment.Offset;
+            try
             {
-                WriteRecv(writer, arraySegment.Array[i]);
+                for (; i < segEnd; i++)
+                {
+                    WriteRecv(writer, arraySegment.Array[i]);
+                }
             }
-            ArrayPool<Segment>.Shared.Return(arraySegment.Array, true);
+            finally
+            {
+                for (; i < segEnd; i++)
+                {
+                    SegmentManager.Free(arraySegment.Array[i]);
+                }
+                ArrayPool<Segment>.Shared.Return(arraySegment.Array, true);
+            }
         }
 
         private void WriteRecv(IBufferWriter<byte> writer, Segment seg)
@@ -203,25 +235,36 @@ namespace System.Net.Sockets.Kcp
             var curCount = (int)seg.len;
             var target = writer.GetSpan(curCount);
             seg.data.CopyTo(target);
-            SegmentManager.Free(seg);
             writer.Advance(curCount);
+            SegmentManager.Free(seg);
         }
 
         public async ValueTask<int> RecvAsync(ArraySegment<byte> buffer, object options = null)
         {
             var arraySegment = await recvSignal.ReadAsync().ConfigureAwait(false);
             int start = buffer.Offset;
-            for (int i = arraySegment.Offset; i < arraySegment.Count; i++)
+            int bufferEnd = buffer.Offset + buffer.Count;
+            int segEnd = arraySegment.Offset + arraySegment.Count;
+            int i = arraySegment.Offset;
+            try
             {
-                var target = new Memory<byte>(buffer.Array, start, buffer.Array.Length - start);
-
-                var seg = arraySegment.Array[i];
-                seg.data.CopyTo(target.Span);
-                start += seg.data.Length;
-
-                SegmentManager.Free(seg);
+                for (; i < segEnd; i++)
+                {
+                    var seg = arraySegment.Array[i];
+                    var target = new Memory<byte>(buffer.Array, start, bufferEnd - start);
+                    seg.data.CopyTo(target.Span);
+                    start += seg.data.Length;
+                    SegmentManager.Free(seg);
+                }
             }
-            ArrayPool<Segment>.Shared.Return(arraySegment.Array, true);
+            finally
+            {
+                for (; i < segEnd; i++)
+                {
+                    SegmentManager.Free(arraySegment.Array[i]);
+                }
+                ArrayPool<Segment>.Shared.Return(arraySegment.Array, true);
+            }
             return start - buffer.Offset;
         }
 

@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - develop
+  pull_request:
+    branches:
+      - master
+      - develop
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: 构建与测试 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      # 构建整个解决方案，同时验证 Kcp 全 6 个目标框架及示例/测试项目
+      - name: 构建解决方案（全部目标框架）
+        run: dotnet build KCP.sln -c Release -p:GeneratePackageOnBuild=false
+
+      - name: 运行单元测试 (net8.0)
+        run: dotnet test UnitTestProject1/UnitTestProject1.csproj -c Release -f net8.0 --verbosity normal -p:GeneratePackageOnBuild=false
+
+      - name: 运行单元测试 (net47)
+        if: matrix.os == 'windows-latest'
+        run: dotnet test UnitTestProject1/UnitTestProject1.csproj -c Release -f net47 --verbosity normal -p:GeneratePackageOnBuild=false
+
+      # 仅在 Linux 上演练打包，提前发现 NuGet 打包回归问题
+      - name: 验证 NuGet 打包
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          dotnet pack Kcp/Kcp.csproj -c Release --no-build -o ./artifacts
+          ls -la ./artifacts/*.nupkg
