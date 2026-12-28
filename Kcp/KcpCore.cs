@@ -275,6 +275,25 @@ namespace System.Net.Sockets.Kcp
         protected readonly object snd_bufLock = new object();
         protected readonly object rcv_bufLock = new object();
         protected readonly object rcv_queueLock = new object();
+        private readonly object probeLock = new object();
+
+        protected void SetProbeFlag(uint flag)
+        {
+            lock (probeLock)
+            {
+                probe |= flag;
+            }
+        }
+
+        protected uint TakeProbeFlags()
+        {
+            lock (probeLock)
+            {
+                var currentProbe = probe;
+                probe = 0;
+                return currentProbe;
+            }
+        }
 
         /// <summary>
         /// 发送 ack 队列 
@@ -870,6 +889,7 @@ namespace System.Net.Sockets.Kcp
                 return;
             }
 
+            var prior_cwnd = cwnd;
             ushort wnd_ = Wnd_unused();
 
             unsafe
@@ -945,7 +965,7 @@ namespace System.Net.Sockets.Kcp
                             }
 
                             ts_probe = current + probe_wait;
-                            probe |= IKCP_ASK_SEND;
+                            SetProbeFlag(IKCP_ASK_SEND);
                         }
                     }
                 }
@@ -958,7 +978,8 @@ namespace System.Net.Sockets.Kcp
 
                 #region flush window probing commands
                 // flush window probing commands
-                if ((probe & IKCP_ASK_SEND) != 0)
+                var probe_ = TakeProbeFlags();
+                if ((probe_ & IKCP_ASK_SEND) != 0)
                 {
                     seg.cmd = IKCP_CMD_WASK;
                     if (offset + IKCP_OVERHEAD > (int)mtu)
@@ -970,7 +991,7 @@ namespace System.Net.Sockets.Kcp
                     offset += seg.Encode(buffer.Memory.Span.Slice(offset));
                 }
 
-                if ((probe & IKCP_ASK_TELL) != 0)
+                if ((probe_ & IKCP_ASK_TELL) != 0)
                 {
                     seg.cmd = IKCP_CMD_WINS;
                     if (offset + IKCP_OVERHEAD > (int)mtu)
@@ -981,8 +1002,6 @@ namespace System.Net.Sockets.Kcp
                     }
                     offset += seg.Encode(buffer.Memory.Span.Slice(offset));
                 }
-
-                probe = 0;
                 #endregion
             }
 
@@ -1139,7 +1158,7 @@ namespace System.Net.Sockets.Kcp
 
             if (lost != 0)
             {
-                ssthresh = cwnd / 2;
+                ssthresh = prior_cwnd / 2;
                 if (ssthresh < IKCP_THRESH_MIN)
                 {
                     ssthresh = IKCP_THRESH_MIN;
@@ -1181,6 +1200,7 @@ namespace System.Net.Sockets.Kcp
                 return;
             }
 
+            var prior_cwnd = cwnd;
             ushort wnd_ = Wnd_unused();
 
             unsafe
@@ -1248,7 +1268,7 @@ namespace System.Net.Sockets.Kcp
                             }
 
                             ts_probe = current + probe_wait;
-                            probe |= IKCP_ASK_SEND;
+                            SetProbeFlag(IKCP_ASK_SEND);
                         }
                     }
                 }
@@ -1261,7 +1281,8 @@ namespace System.Net.Sockets.Kcp
 
                 #region flush window probing commands
                 // flush window probing commands
-                if ((probe & IKCP_ASK_SEND) != 0)
+                var probe_ = TakeProbeFlags();
+                if ((probe_ & IKCP_ASK_SEND) != 0)
                 {
                     seg.cmd = IKCP_CMD_WASK;
                     if (OutputWriter.UnflushedBytes + IKCP_OVERHEAD > (int)mtu)
@@ -1271,7 +1292,7 @@ namespace System.Net.Sockets.Kcp
                     seg.Encode(OutputWriter);
                 }
 
-                if ((probe & IKCP_ASK_TELL) != 0)
+                if ((probe_ & IKCP_ASK_TELL) != 0)
                 {
                     seg.cmd = IKCP_CMD_WINS;
                     if (OutputWriter.UnflushedBytes + IKCP_OVERHEAD > (int)mtu)
@@ -1280,8 +1301,6 @@ namespace System.Net.Sockets.Kcp
                     }
                     seg.Encode(OutputWriter);
                 }
-
-                probe = 0;
                 #endregion
             }
 
@@ -1435,7 +1454,7 @@ namespace System.Net.Sockets.Kcp
 
             if (lost != 0)
             {
-                ssthresh = cwnd / 2;
+                ssthresh = prior_cwnd / 2;
                 if (ssthresh < IKCP_THRESH_MIN)
                 {
                     ssthresh = IKCP_THRESH_MIN;
@@ -1913,7 +1932,7 @@ namespace System.Net.Sockets.Kcp
                 {
                     // ready to send back IKCP_CMD_WINS in Ikcp_flush
                     // tell remote my window size
-                    probe |= IKCP_ASK_TELL;
+                    SetProbeFlag(IKCP_ASK_TELL);
 
                     if (CanLog(KcpLogMask.IKCP_LOG_IN_PROBE))
                     {
@@ -2130,7 +2149,7 @@ namespace System.Net.Sockets.Kcp
                 {
                     // ready to send back IKCP_CMD_WINS in Ikcp_flush
                     // tell remote my window size
-                    probe |= IKCP_ASK_TELL;
+                    SetProbeFlag(IKCP_ASK_TELL);
 
                     if (CanLog(KcpLogMask.IKCP_LOG_IN_PROBE))
                     {

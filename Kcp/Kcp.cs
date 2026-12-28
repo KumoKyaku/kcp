@@ -238,7 +238,7 @@ namespace System.Net.Sockets.Kcp
             {
                 // ready to send back IKCP_CMD_WINS in ikcp_flush
                 // tell remote my window size
-                probe |= IKCP_ASK_TELL;
+                SetProbeFlag(IKCP_ASK_TELL);
             }
             #endregion
             return recvLength;
@@ -300,7 +300,7 @@ namespace System.Net.Sockets.Kcp
             {
                 // ready to send back IKCP_CMD_WINS in ikcp_flush
                 // tell remote my window size
-                probe |= IKCP_ASK_TELL;
+                SetProbeFlag(IKCP_ASK_TELL);
             }
             #endregion
             return recvLength;
