@@ -44,8 +44,7 @@ jobs:
           set -euo pipefail
           dotnet run -c Release --project KcpBenchmark/KcpBenchmark.csproj -- \
             --filter "$BENCH_FILTER" \
-            --job "$BENCH_JOB" \
-            --exporters github
+            --job "$BENCH_JOB"
 
       - name: 写入报告到 Summary
         shell: bash

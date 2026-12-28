@@ -1,5 +1,3 @@
-using BenchmarkDotNet.Configs;
-using BenchmarkDotNet.Exporters;
 using BenchmarkDotNet.Running;
 
 namespace KcpBenchmark
@@ -12,9 +10,8 @@ namespace KcpBenchmark
     {
         public static void Main(string[] args)
         {
-            // 默认输出 GitHub Markdown 报告，便于直接贴入 README 或 Actions Summary
-            var config = DefaultConfig.Instance.AddExporter(MarkdownExporter.GitHub);
-            BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args, config);
+            // BenchmarkDotNet 默认配置已内置 GitHub Markdown 导出器，无需重复添加
+            BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
         }
     }
 }
