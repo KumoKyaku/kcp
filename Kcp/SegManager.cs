@@ -106,9 +106,13 @@ namespace System.Net.Sockets.Kcp
 
         public void Free(KcpSegment seg)
         {
+            IntPtr ptr = (IntPtr)seg.ptr;
+            if (ptr == IntPtr.Zero)
+            {
+                return;
+            }
             lock (locker)
             {
-                IntPtr ptr = (IntPtr)seg.ptr;
                 blocks.Push(ptr);
             }
         }
@@ -177,7 +181,7 @@ namespace System.Net.Sockets.Kcp
                 ///备用偏移值 现阶段没有使用
                 const int offset = 0;
 
-                if (BitConverter.IsLittleEndian)
+                if (KcpConst.IsLittleEndian)
                 {
                     BinaryPrimitives.WriteUInt32LittleEndian(buffer.Slice(offset), conv);
                     buffer[offset + 4] = cmd;
@@ -229,6 +233,10 @@ namespace System.Net.Sockets.Kcp
 
         public void Free(Seg seg)
         {
+            if (seg == null)
+            {
+                return;
+            }
             seg.cmd = 0;
             seg.conv = 0;
             seg.fastack = 0;

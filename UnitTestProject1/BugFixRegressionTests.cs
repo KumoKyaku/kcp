@@ -254,5 +254,173 @@ namespace System.Net.Sockets.Kcp.Tests
                 Assert.AreEqual(mgr.AllocCount, mgr.FreeCount);
             }
         }
+
+        [TestMethod]
+        public void TestPoolSegManagerBigEndianRoundTrip()
+        {
+            const uint conv = 0x01020304u;
+            try
+            {
+                KcpConst.IsLittleEndian = false;
+
+                // Pool <-> Pool
+                AssertBigEndianPoolPair(conv);
+
+                // Pool <-> Simple cross-manager interoperability
+                var wire1To2 = new System.Collections.Generic.Queue<byte[]>();
+                var wire2To1 = new System.Collections.Generic.Queue<byte[]>();
+                bool checkedHeader = false;
+
+                using (var poolKcp = new PoolSegManager.Kcp(conv, new PacketCallback(pkt =>
+                {
+                    if (!checkedHeader)
+                    {
+                        checkedHeader = true;
+                        Assert.AreEqual(conv, BinaryPrimitives.ReadUInt32BigEndian(pkt.AsSpan(0, 4)));
+                    }
+
+                    wire1To2.Enqueue(pkt);
+                })))
+                using (var simpleKcp = new SimpleSegManager.Kcp(conv, new PacketCallback(wire2To1.Enqueue)))
+                {
+                    poolKcp.NoDelay(1, 10, 2, 1);
+                    simpleKcp.NoDelay(1, 10, 2, 1);
+                    poolKcp.WndSize(128, 128);
+                    simpleKcp.WndSize(128, 128);
+
+                    var expected = MakePattern(3500, 11);
+                    Assert.AreEqual(expected.Length, poolKcp.Send(expected));
+
+                    var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+                    byte[] received = null;
+                    for (int i = 0; i < 100; i++)
+                    {
+                        poolKcp.Update(now);
+                        while (wire1To2.Count > 0) simpleKcp.Input(wire1To2.Dequeue());
+                        simpleKcp.Update(now);
+                        while (wire2To1.Count > 0) poolKcp.Input(wire2To1.Dequeue());
+
+                        if (received == null && simpleKcp.PeekSize() >= 0)
+                        {
+                            received = new byte[simpleKcp.PeekSize()];
+                            Assert.AreEqual(received.Length, simpleKcp.Recv(received));
+                        }
+
+                        if (received != null && poolKcp.WaitSnd == 0)
+                        {
+                            break;
+                        }
+
+                        now = now.AddMilliseconds(10);
+                    }
+
+                    Assert.IsTrue(checkedHeader);
+                    Assert.IsNotNull(received);
+                    CollectionAssert.AreEqual(expected, received);
+                    Assert.AreEqual(0, poolKcp.WaitSnd);
+                }
+            }
+            finally
+            {
+                KcpConst.IsLittleEndian = true;
+            }
+        }
+
+        private static void AssertBigEndianPoolPair(uint conv)
+        {
+            var wire1To2 = new System.Collections.Generic.Queue<byte[]>();
+            var wire2To1 = new System.Collections.Generic.Queue<byte[]>();
+            bool checkedHeader = false;
+
+            using (var kcp1 = new PoolSegManager.Kcp(conv, new PacketCallback(pkt =>
+            {
+                if (!checkedHeader)
+                {
+                    checkedHeader = true;
+                    Assert.AreEqual(conv, BinaryPrimitives.ReadUInt32BigEndian(pkt.AsSpan(0, 4)));
+                }
+
+                wire1To2.Enqueue(pkt);
+            })))
+            using (var kcp2 = new PoolSegManager.Kcp(conv, new PacketCallback(wire2To1.Enqueue)))
+            {
+                kcp1.NoDelay(1, 10, 2, 1);
+                kcp2.NoDelay(1, 10, 2, 1);
+                kcp1.WndSize(128, 128);
+                kcp2.WndSize(128, 128);
+
+                var expected = MakePattern(3500, 5);
+                Assert.AreEqual(expected.Length, kcp1.Send(expected));
+
+                var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+                byte[] received = null;
+                for (int i = 0; i < 100; i++)
+                {
+                    kcp1.Update(now);
+                    while (wire1To2.Count > 0) kcp2.Input(wire1To2.Dequeue());
+                    kcp2.Update(now);
+                    while (wire2To1.Count > 0) kcp1.Input(wire2To1.Dequeue());
+
+                    if (received == null && kcp2.PeekSize() >= 0)
+                    {
+                        received = new byte[kcp2.PeekSize()];
+                        Assert.AreEqual(received.Length, kcp2.Recv(received));
+                    }
+
+                    if (received != null && kcp1.WaitSnd == 0)
+                    {
+                        break;
+                    }
+
+                    now = now.AddMilliseconds(10);
+                }
+
+                Assert.IsTrue(checkedHeader);
+                Assert.IsNotNull(received);
+                CollectionAssert.AreEqual(expected, received);
+                Assert.AreEqual(0, kcp1.WaitSnd);
+            }
+        }
+
+        [TestMethod]
+        public void TestSegManagerFreeDefaultAndNullSafety()
+        {
+            UnSafeSegManager.Default.Free(default);
+            var unsafeSeg = UnSafeSegManager.Default.Alloc(16);
+            try
+            {
+                Assert.AreEqual(16, unsafeSeg.data.Length);
+                unsafeSeg.data[0] = 0x5A;
+                Assert.AreEqual((byte)0x5A, unsafeSeg.data[0]);
+            }
+            finally
+            {
+                UnSafeSegManager.Default.Free(unsafeSeg);
+            }
+
+            PoolSegManager.Default.Free(null);
+            var poolSeg = PoolSegManager.Default.Alloc(16);
+            try
+            {
+                Assert.AreEqual(16, poolSeg.data.Length);
+                poolSeg.data[0] = 0xA5;
+                Assert.AreEqual((byte)0xA5, poolSeg.data[0]);
+            }
+            finally
+            {
+                PoolSegManager.Default.Free(poolSeg);
+            }
+
+            // Dispose with non-empty snd_queue across all 3 segment managers.
+            var payload = MakePattern(64, 3);
+            using (var k1 = new SimpleSegManager.Kcp(310, new PacketCallback(_ => { })))
+            using (var k2 = new PoolSegManager.Kcp(311, new PacketCallback(_ => { })))
+            using (var k3 = new UnSafeSegManager.Kcp(312, new PacketCallback(_ => { })))
+            {
+                Assert.AreEqual(payload.Length, k1.Send(payload));
+                Assert.AreEqual(payload.Length, k2.Send(payload));
+                Assert.AreEqual(payload.Length, k3.Send(payload));
+            }
+        }
     }
 }

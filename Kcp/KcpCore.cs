@@ -398,18 +398,21 @@ namespace System.Net.Sockets.Kcp
 
                     lock (snd_queueLock)
                     {
-                        while (snd_queue != null &&
-                        (snd_queue.TryDequeue(out var segment)
-                        || !snd_queue.IsEmpty)
-                        )
+                        if (snd_queue != null)
                         {
-                            try
+                            while (!snd_queue.IsEmpty)
                             {
-                                SegmentManager.Free(segment);
-                            }
-                            catch (Exception)
-                            {
-                                //理论上这里没有任何异常；
+                                if (snd_queue.TryDequeue(out var segment))
+                                {
+                                    try
+                                    {
+                                        SegmentManager.Free(segment);
+                                    }
+                                    catch (Exception)
+                                    {
+                                        //理论上这里没有任何异常；
+                                    }
+                                }
                             }
                         }
                         snd_queue = null;
