@@ -1,0 +1,220 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的版本标签（如 v2.7.1 或 v2.8.0-rc.1，必须为已存在的 Git Tag）'
+        required: true
+        type: string
+
+# 避免同一标签并发发布，且不中断正在进行的发布流程
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-pack:
+    name: 校验标签、测试并打包 (Linux)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      package_version: ${{ steps.version.outputs.package_version }}
+      is_prerelease: ${{ steps.version.outputs.is_prerelease }}
+
+    steps:
+      - name: 检出目标标签代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      # 通过 env 传递标签避免 shell 注入，并校验 SemVer 格式。
+      # AssemblyVersion/FileVersion 必须为 4 段纯数字，避免预发布后缀触发 CS7034。
+      - name: 解析并校验版本号
+        id: version
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::标签格式不合法：$TAG（要求 vX.Y.Z 或 vX.Y.Z-prerelease，例如 v2.7.1）"
+            exit 1
+          fi
+
+          CORE_VERSION="${BASH_REMATCH[1]}"
+          PRERELEASE="${BASH_REMATCH[2]}"
+          PACKAGE_VERSION="${TAG#v}"
+          ASSEMBLY_VERSION="${CORE_VERSION}.0"
+          IS_PRERELEASE="false"
+          if [ -n "$PRERELEASE" ]; then
+            IS_PRERELEASE="true"
+          fi
+
+          echo "Tag=$TAG PackageVersion=$PACKAGE_VERSION AssemblyVersion=$ASSEMBLY_VERSION Prerelease=$IS_PRERELEASE"
+          {
+            echo "tag=$TAG"
+            echo "package_version=$PACKAGE_VERSION"
+            echo "assembly_version=$ASSEMBLY_VERSION"
+            echo "is_prerelease=$IS_PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 安装 .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: 构建核心库（全部目标框架）
+        env:
+          PACKAGE_VERSION: ${{ steps.version.outputs.package_version }}
+          ASSEMBLY_VERSION: ${{ steps.version.outputs.assembly_version }}
+        run: |
+          dotnet build Kcp/Kcp.csproj -c Release \
+            -p:GeneratePackageOnBuild=false \
+            -p:Version="$PACKAGE_VERSION" \
+            -p:AssemblyVersion="$ASSEMBLY_VERSION" \
+            -p:FileVersion="$ASSEMBLY_VERSION" \
+            -p:ContinuousIntegrationBuild=true
+
+      # 传递与构建一致的版本参数，避免 dotnet test 用 csproj 默认版本覆盖 net8.0/Kcp.dll
+      - name: 运行单元测试门禁 (net8.0)
+        env:
+          PACKAGE_VERSION: ${{ steps.version.outputs.package_version }}
+          ASSEMBLY_VERSION: ${{ steps.version.outputs.assembly_version }}
+        run: |
+          dotnet test UnitTestProject1/UnitTestProject1.csproj -c Release -f net8.0 --verbosity normal \
+            -p:GeneratePackageOnBuild=false \
+            -p:Version="$PACKAGE_VERSION" \
+            -p:AssemblyVersion="$ASSEMBLY_VERSION" \
+            -p:FileVersion="$ASSEMBLY_VERSION" \
+            -p:ContinuousIntegrationBuild=true
+
+      - name: 生成 NuGet 包与 DLL 分发压缩包
+        shell: bash
+        env:
+          PACKAGE_VERSION: ${{ steps.version.outputs.package_version }}
+          ASSEMBLY_VERSION: ${{ steps.version.outputs.assembly_version }}
+        run: |
+          set -euo pipefail
+          rm -rf ./artifacts ./dist-staging
+          mkdir -p ./artifacts ./dist-staging
+
+          dotnet pack Kcp/Kcp.csproj -c Release --no-build \
+            -p:Version="$PACKAGE_VERSION" \
+            -p:AssemblyVersion="$ASSEMBLY_VERSION" \
+            -p:FileVersion="$ASSEMBLY_VERSION" \
+            -p:ContinuousIntegrationBuild=true \
+            -o ./artifacts
+
+          for tfm in netstandard1.1 netstandard2.0 netstandard2.1 net6.0 net7.0 net8.0; do
+            mkdir -p "./dist-staging/$tfm"
+            cp "Kcp/bin/Release/$tfm/Kcp.dll" \
+               "Kcp/bin/Release/$tfm/Kcp.xml" \
+               "Kcp/bin/Release/$tfm/Kcp.pdb" \
+               "./dist-staging/$tfm/"
+          done
+          cp LICENSE README.md ./dist-staging/
+
+          (cd ./dist-staging && zip -r "../artifacts/Kcp-${PACKAGE_VERSION}-dlls.zip" .)
+          (cd ./artifacts && sha256sum "Kcp.${PACKAGE_VERSION}.nupkg" "Kcp-${PACKAGE_VERSION}-dlls.zip" > SHA256SUMS.txt)
+          ls -la ./artifacts
+
+      - name: 上传发布产物供发布阶段使用
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          path: ./artifacts
+          retention-days: 7
+
+  test-windows:
+    name: Windows 单元测试门禁
+    runs-on: windows-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: 检出目标标签代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: 安装 .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: 构建核心库（全部目标框架）
+        run: dotnet build Kcp/Kcp.csproj -c Release -p:GeneratePackageOnBuild=false
+
+      - name: 运行单元测试 (net8.0)
+        run: dotnet test UnitTestProject1/UnitTestProject1.csproj -c Release -f net8.0 --verbosity normal -p:GeneratePackageOnBuild=false
+
+  publish:
+    name: 发布到 NuGet.org 与 GitHub Releases
+    needs: [build-and-pack, test-windows]
+    runs-on: ubuntu-latest
+    # 注意：NuGet Trusted Publishing 策略未绑定 Environment，此处不要配置 environment 字段
+    permissions:
+      contents: write
+      id-token: write
+
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts
+          path: ./artifacts
+
+      - name: 安装 .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      # 紧邻推送前通过 OIDC 换取临时 API Key（有效期 1 小时，无需长期 Secret）
+      - name: 登录 NuGet.org (Trusted Publishing)
+        id: nuget_login
+        uses: NuGet/login@v1
+        with:
+          user: Kumo
+
+      - name: 推送 NuGet 包到 NuGet.org
+        run: |
+          dotnet nuget push "./artifacts/*.nupkg" \
+            --source https://api.nuget.org/v3/index.json \
+            --api-key "${{ steps.nuget_login.outputs.NUGET_API_KEY }}" \
+            --skip-duplicate
+
+      - name: 创建或更新 GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build-and-pack.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.build-and-pack.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ./artifacts/* --clobber
+          else
+            ARGS=(release create "$TAG" ./artifacts/* --title "Kcp $TAG" --generate-notes)
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              ARGS+=(--prerelease)
+            fi
+            gh "${ARGS[@]}"
+          fi

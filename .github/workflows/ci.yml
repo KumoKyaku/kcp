@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - develop
+  pull_request:
+    branches:
+      - master
+      - develop
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: 构建与测试 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      # 直接构建 Kcp.csproj 以绕开 KCP.sln 中 KCP\ 大小写路径在 Linux 下的兼容问题，
+      # 同时覆盖全部 6 个目标框架（netstandard1.1 ~ net8.0）。
+      - name: 构建核心库（全部目标框架）
+        run: dotnet build Kcp/Kcp.csproj -c Release -p:GeneratePackageOnBuild=false
+
+      - name: 运行单元测试 (net8.0)
+        run: dotnet test UnitTestProject1/UnitTestProject1.csproj -c Release -f net8.0 --verbosity normal -p:GeneratePackageOnBuild=false
+
+      # 仅在 Linux 上演练打包，提前发现 NuGet 打包回归问题
+      - name: 验证 NuGet 打包
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          dotnet pack Kcp/Kcp.csproj -c Release --no-build -o ./artifacts
+          ls -la ./artifacts/*.nupkg
